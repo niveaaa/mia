@@ -15,7 +15,7 @@ ALLOWED_APPS = {
 def open_application(application: str):
     executable = ALLOWED_APPS.get(application)
     if not executable:
-        return {"ok": False, "error": "That application is not on NOVA's allowlist."}
+        return {"ok": False, "error": "That application is not on Mia's allowlist."}
     path = shutil.which(executable)
     if not path:
         return {"ok": False, "error": f"{executable} was not found on this system."}
