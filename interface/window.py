@@ -8,6 +8,20 @@ from PySide6.QtWidgets import (
 )
 from core.agent import Agent
 from voice.speech_to_text import PushToTalkWorker, SpeechToTextService
+from voice.wake_word import WakeWordWorker
+
+
+def confirmation_text(name, args):
+    """Build a confirmation prompt without assuming every tool's arguments exist."""
+    if not isinstance(args, dict):
+        args = {}
+    if name == "open_application" and isinstance(args.get("application"), str):
+        return f"Launch {args['application']}?"
+    if name == "set_volume" and type(args.get("percent")) is int:
+        return f"Set system volume to {args['percent']}%?"
+    if name == "open_website" and isinstance(args.get("url"), str):
+        return f"Open this URL in your browser?\n\n{args['url']}"
+    return "Allow this action?"
 
 
 class AgentWorker(QObject):
@@ -34,6 +48,8 @@ class AgentWorker(QObject):
 
 
 class NovaWindow(QWidget):
+    wake_state_changed = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Mia Assistant")
@@ -43,6 +59,8 @@ class NovaWindow(QWidget):
         self.thread = None
         self.voice_thread = None
         self.voice_worker = None
+        self.wake_thread = None
+        self.wake_worker = None
         self._build_ui()
 
     def _build_ui(self):
@@ -82,13 +100,22 @@ class NovaWindow(QWidget):
         voice_row.addWidget(self.voice_button)
         layout.addLayout(voice_row)
 
-        self.status = QLabel("Ready · Text and push-to-talk")
+        self.wake_word_button = QPushButton("Start hands-free listening")
+        self.wake_word_button.setToolTip(
+            "Opt in to continuous local microphone listening for ‘Hey Jarvis’."
+        )
+        self.wake_word_button.clicked.connect(self.toggle_wake_word)
+        layout.addWidget(self.wake_word_button)
+
+        self.status = QLabel("Ready · microphone off")
         layout.addWidget(self.status)
 
     def send(self):
         prompt = self.input.text().strip()
         if not prompt or self.thread is not None:
             return
+        if self.wake_worker is not None:
+            self.wake_worker.pause_listening()
         self.input.clear()
         self.append_chat(f"You: {prompt}\n")
         self.status.setText("Thinking…")
@@ -112,14 +139,22 @@ class NovaWindow(QWidget):
         self.send_button.setEnabled(True)
         self.input.setEnabled(True)
         self.clear_history_button.setEnabled(True)
+        if self.wake_worker is not None:
+            self.wake_worker.resume_listening()
+            self.status.setText("Wake-word listening active · microphone on · say ‘Hey Jarvis’.")
         self.input.setFocus()
 
     def cleanup_thread(self):
         self.thread.deleteLater()
         self.thread = None
+        # Ensure the hands-free listener is unpaused after the agent thread exits,
+        # including when the reply is a follow-up question.
+        if self.wake_worker is not None:
+            self.wake_worker.resume_listening()
+            self.status.setText("Wake-word listening active · microphone on · say ‘Hey Jarvis’.")
 
     def start_voice(self):
-        if self.voice_thread is not None or self.thread is not None:
+        if self.voice_thread is not None or self.thread is not None or self.wake_thread is not None:
             return
         self.voice_button.setText("🎙  Listening… release to finish")
         self.voice_button.setEnabled(True)
@@ -142,6 +177,54 @@ class NovaWindow(QWidget):
             self.voice_button.setText("Processing speech…")
             self.voice_button.setEnabled(False)
 
+    def toggle_wake_word(self):
+        if self.wake_thread is not None:
+            self.wake_word_button.setText("Stopping wake-word listener…")
+            self.wake_word_button.setEnabled(False)
+            self.wake_worker.stop()
+            return
+        if self.voice_thread is not None or self.thread is not None:
+            self.status.setText("Finish the current voice or chat request before enabling wake-word listening.")
+            return
+        self.wake_word_button.setText("Stop hands-free listening")
+        self.voice_button.setEnabled(False)
+        self.status.setText("Starting local wake-word listener…")
+        self.wake_thread = QThread()
+        self.wake_worker = WakeWordWorker(self.voice_service)
+        self.wake_worker.moveToThread(self.wake_thread)
+        self.wake_thread.started.connect(self.wake_worker.run)
+        self.wake_worker.status.connect(self.status.setText)
+        self.wake_worker.microphone_state.connect(self.on_wake_microphone_state)
+        self.wake_worker.transcript.connect(self.on_wake_transcript)
+        self.wake_worker.error.connect(self.on_wake_error)
+        self.wake_worker.finished.connect(self.wake_thread.quit)
+        self.wake_thread.finished.connect(self.cleanup_wake_thread)
+        self.wake_thread.start()
+        self.wake_state_changed.emit("starting")
+
+    def on_wake_transcript(self, text):
+        self.append_chat(f"You (wake word): {text}\n")
+        self.input.setText(text)
+        self.send()
+
+    def on_wake_error(self, message):
+        self.status.setText("Wake-word listening needs attention")
+        self.append_chat(f"Mia (wake word): {message}\n")
+
+    def on_wake_microphone_state(self, state):
+        self.wake_state_changed.emit(state)
+
+    def cleanup_wake_thread(self):
+        if self.wake_thread is not None:
+            self.wake_thread.deleteLater()
+        self.wake_thread = None
+        self.wake_worker = None
+        self.wake_word_button.setEnabled(True)
+        self.wake_word_button.setText("Start hands-free listening")
+        self.voice_button.setEnabled(True)
+        if self.thread is None:
+            self.status.setText("Ready · microphone off")
+
     def on_voice_transcript(self, text):
         self.append_chat(f"You (voice): {text}\n")
         self.input.setText(text)
@@ -160,16 +243,11 @@ class NovaWindow(QWidget):
         self.chat.ensureCursorVisible()
 
     def confirm_tool(self, name, args, pending):
-        descriptions = {
-            "open_application": f"Launch {args['application']}?",
-            "set_volume": f"Set system volume to {args['percent']}%?",
-            "open_website": f"Open this URL in your browser?\n\n{args['url']}",
-        }
         try:
             dialog = QMessageBox(self)
             dialog.setWindowTitle("Mia needs your approval")
             dialog.setTextFormat(Qt.TextFormat.PlainText)
-            dialog.setText(descriptions.get(name, "Allow this action?"))
+            dialog.setText(confirmation_text(name, args))
             dialog.setStandardButtons(
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )

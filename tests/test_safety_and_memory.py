@@ -1,13 +1,18 @@
 import tempfile
+import queue
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
+
 from core.agent import Agent
 from core.tool_registry import validate_tool_arguments
 from memory import conversation
 from tools.browser import open_website
+from voice.wake_word import WakeWordWorker, _download_asset
 
 
 class ToolValidationTests(unittest.TestCase):
@@ -73,6 +78,42 @@ class ConversationRetentionTests(unittest.TestCase):
                 self.assertEqual(messages[0]["content"], "user 1")
                 memory.clear()
                 self.assertEqual(memory.recent_messages(), [])
+
+
+class WakeWordCaptureTests(unittest.TestCase):
+    @patch("voice.wake_word.requests.get")
+    def test_feature_asset_download_is_atomic_and_skips_existing_file(self, get_mock):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "feature.onnx"
+            response = SimpleNamespace(
+                raise_for_status=lambda: None,
+                iter_content=lambda chunk_size: [b"model-data"],
+                __enter__=lambda self: self,
+                __exit__=lambda self, *args: None,
+            )
+            get_mock.return_value.__enter__.return_value = response
+            _download_asset("https://models.example/feature.onnx", str(path))
+            self.assertEqual(path.read_bytes(), b"model-data")
+            _download_asset("https://models.example/feature.onnx", str(path))
+            get_mock.assert_called_once()
+
+    def test_command_capture_stops_after_silence(self):
+        worker = WakeWordWorker(SimpleNamespace(), stop_event=threading.Event())
+        worker._audio_queue = queue.Queue(maxsize=50)
+        for _ in range(6):
+            worker._audio_queue.put(np.full(1280, 6000, dtype=np.int16))
+        for _ in range(35):
+            worker._audio_queue.put(np.zeros(1280, dtype=np.int16))
+        captured = worker._record_command()
+        self.assertGreaterEqual(len(captured), 6)
+        self.assertLess(len(captured), 41)
+
+    def test_silence_without_speech_is_ignored(self):
+        worker = WakeWordWorker(SimpleNamespace())
+        worker._audio_queue = queue.Queue(maxsize=200)
+        for _ in range(150):
+            worker._audio_queue.put(np.zeros(1280, dtype=np.int16))
+        self.assertEqual(worker._record_command(), [])
 
 
 if __name__ == "__main__":
