@@ -1,10 +1,42 @@
-# Voice subsystem (next milestone)
+# Mia voice input (v0.2)
 
-Planned modules:
-- `microphone.py`: capture microphone audio with sounddevice or PipeWire.
-- `speech_to_text.py`: faster-whisper transcription.
-- `wake_word.py`: openWakeWord listener, running as a low-resource background worker.
-- `vad.py`: Silero VAD to detect speech start/end and avoid sending silence to Whisper.
-- `text_to_speech.py`: Piper subprocess or local HTTP integration.
+This milestone adds local English push-to-talk transcription.
 
-Push-to-talk and wake-word detection will feed the same `Agent.ask(text)` entry point.
+- Hold **Hold to talk** while speaking.
+- Release to stop recording and transcribe.
+- Transcription runs locally through faster-whisper (`base.en` by default).
+- The recognised text is passed to the same Mia agent used by typed messages.
+
+## Fedora audio dependencies
+
+```bash
+sudo dnf install -y portaudio portaudio-devel
+```
+
+Then update the existing virtual environment:
+
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+The first voice use downloads the Whisper model from Hugging Face. This is a one-time download; inference is local afterward.
+
+Optional model selection:
+
+```bash
+NOVA_WHISPER_MODEL=small.en python main.py
+```
+
+`base.en` is the default to keep CPU/RAM usage modest. `small.en` can improve recognition at a higher compute cost.
+
+## Troubleshooting
+
+- Check the selected microphone in KDE System Settings → Audio → Recording.
+- Check input devices with `python -c "import sounddevice as sd; print(sd.query_devices())"`.
+- If PortAudio headers are missing during installation, install `portaudio-devel` and retry pip.
+- Keep the button held while speaking; releasing ends capture and starts transcription.
+
+## Current limitations
+
+This is window-level push-to-talk, not yet a global KDE shortcut. Global activation is a separate Wayland-aware integration task. Wake-word detection and speech output are also not included yet.

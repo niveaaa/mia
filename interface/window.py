@@ -1,9 +1,13 @@
 from PySide6.QtCore import QObject, QThread, Signal
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QLabel
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
+    QPushButton, QLabel,
+)
 from core.agent import Agent
+from voice.speech_to_text import PushToTalkWorker
 
 
-class Worker(QObject):
+class AgentWorker(QObject):
     finished = Signal(str)
 
     def __init__(self, agent, prompt):
@@ -21,31 +25,48 @@ class Worker(QObject):
 class NovaWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("NOVA Assistant")
-        self.resize(560, 640)
+        self.setWindowTitle("Mia Assistant")
+        self.resize(580, 680)
         self.agent = Agent()
         self.thread = None
+        self.voice_thread = None
+        self.voice_worker = None
         self._build_ui()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        heading = QLabel("NOVA  ·  Local desktop assistant")
+        heading = QLabel("Mia  ·  Local desktop assistant")
         heading.setStyleSheet("font-size: 18px; font-weight: 600; padding: 8px;")
         layout.addWidget(heading)
+
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
-        self.chat.append("NOVA: Hey! I'm online when Ollama is running. Try ‘open Dolphin’ or ‘check my RAM usage’.\n")
+        self.chat.append(
+            "Mia: Hey! I'm online when Ollama is running. Try ‘open Dolphin’ "
+            "or ‘check my RAM usage’. You can also hold the voice button to speak.\n"
+        )
         layout.addWidget(self.chat)
+
         row = QHBoxLayout()
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Ask NOVA to do something…")
+        self.input.setPlaceholderText("Ask Mia to do something…")
         self.input.returnPressed.connect(self.send)
         row.addWidget(self.input)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send)
         row.addWidget(self.send_button)
         layout.addLayout(row)
-        self.status = QLabel("Text mode · Voice input is the next milestone")
+
+        voice_row = QHBoxLayout()
+        self.voice_button = QPushButton("🎙  Hold to talk")
+        self.voice_button.setToolTip("Press and hold while speaking, then release to transcribe.")
+        self.voice_button.pressed.connect(self.start_voice)
+        self.voice_button.released.connect(self.stop_voice)
+        self.voice_button.setMinimumHeight(42)
+        voice_row.addWidget(self.voice_button)
+        layout.addLayout(voice_row)
+
+        self.status = QLabel("Ready · Text and push-to-talk")
         layout.addWidget(self.status)
 
     def send(self):
@@ -56,8 +77,10 @@ class NovaWindow(QWidget):
         self.chat.append(f"You: {prompt}")
         self.status.setText("Thinking…")
         self.send_button.setEnabled(False)
+        self.input.setEnabled(False)
+
         self.thread = QThread()
-        self.worker = Worker(self.agent, prompt)
+        self.worker = AgentWorker(self.agent, prompt)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.on_reply)
@@ -66,10 +89,56 @@ class NovaWindow(QWidget):
         self.thread.start()
 
     def on_reply(self, reply):
-        self.chat.append(f"NOVA: {reply}\n")
+        self.chat.append(f"Mia: {reply}\n")
         self.status.setText("Ready")
         self.send_button.setEnabled(True)
+        self.input.setEnabled(True)
+        self.input.setFocus()
 
     def cleanup_thread(self):
         self.thread.deleteLater()
         self.thread = None
+
+    def start_voice(self):
+        if self.voice_thread is not None or self.thread is not None:
+            return
+        self.voice_button.setText("🎙  Listening… release to finish")
+        self.voice_button.setEnabled(True)
+        self.status.setText("Starting microphone and loading speech model…")
+
+        self.voice_thread = QThread()
+        self.voice_worker = PushToTalkWorker()
+        self.voice_worker.moveToThread(self.voice_thread)
+        self.voice_thread.started.connect(self.voice_worker.run)
+        self.voice_worker.status.connect(self.status.setText)
+        self.voice_worker.transcript.connect(self.on_voice_transcript)
+        self.voice_worker.error.connect(self.on_voice_error)
+        self.voice_worker.finished.connect(self.voice_thread.quit)
+        self.voice_thread.finished.connect(self.cleanup_voice_thread)
+        self.voice_thread.start()
+
+    def stop_voice(self):
+        if self.voice_worker is not None:
+            self.voice_worker.stop_recording()
+            self.voice_button.setText("Processing speech…")
+            self.voice_button.setEnabled(False)
+
+    def on_voice_transcript(self, text):
+        self.chat.append(f"You (voice): {text}")
+        self.input.setText(text)
+        self.status.setText("Voice recognised · sending to Mia…")
+        self.send()
+
+    def on_voice_error(self, message):
+        self.status.setText("Voice input needs attention")
+        self.chat.append(f"Mia (voice): {message}\n")
+
+    def cleanup_voice_thread(self):
+        if self.voice_thread is not None:
+            self.voice_thread.deleteLater()
+        self.voice_thread = None
+        self.voice_worker = None
+        self.voice_button.setEnabled(True)
+        self.voice_button.setText("🎙  Hold to talk")
+        if self.thread is None:
+            self.status.setText("Ready")

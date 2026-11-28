@@ -5,7 +5,7 @@ from interface.tray import NovaTray
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("NOVA")
+    app.setApplicationName("Mia")
     app.setQuitOnLastWindowClosed(False)
     tray = NovaTray()
     tray.show_window()

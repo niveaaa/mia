@@ -4,7 +4,7 @@ from config import OLLAMA_URL, MODEL, MAX_TOOL_ROUNDS
 from core.tool_registry import TOOLS, TOOL_SCHEMAS
 from memory.conversation import ConversationMemory
 
-SYSTEM_PROMPT = """You are NOVA, a helpful local Linux desktop assistant running on Fedora KDE.
+SYSTEM_PROMPT = """You are Mia, a helpful local Linux desktop assistant running on Fedora KDE.
 Understand natural language, ask clarifying questions when needed, and use tools when they help.
 Only use tools provided to you. Never claim an action succeeded unless its tool returned success.
 Do not invent system information. Keep responses concise and conversational.
