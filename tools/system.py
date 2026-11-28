@@ -17,7 +17,7 @@ def get_system_stats():
 
 
 def set_volume(percent: int):
-    if not isinstance(percent, int) or not 0 <= percent <= 100:
+    if type(percent) is not int or not 0 <= percent <= 100:
         return {"ok": False, "error": "Volume must be an integer from 0 to 100."}
     if not shutil.which("wpctl"):
         return {"ok": False, "error": "wpctl is unavailable. Install/use PipeWire tools on Fedora."}

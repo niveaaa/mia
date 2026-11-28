@@ -1,4 +1,4 @@
-# Mia voice input (v0.2)
+# Mia voice input (v0.3)
 
 This milestone adds local English push-to-talk transcription.
 
@@ -20,7 +20,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The first voice use downloads the Whisper model from Hugging Face. This is a one-time download; inference is local afterward.
+The first voice use downloads the Whisper model from Hugging Face. Mia keeps the loaded model for later recordings; inference is local afterward. Recordings are limited to 90 seconds.
 
 Optional model selection:
 

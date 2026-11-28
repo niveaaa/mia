@@ -1,10 +1,10 @@
 # Mia — Fedora KDE AI Desktop Assistant
 
-A local-first Python desktop agent prototype. Current milestone: system-tray UI, Ollama tool calling, SQLite conversation history, basic desktop tools, and local English push-to-talk speech recognition.
+A local-first Python desktop agent prototype. Current milestone: v0.3 reliability and safety, built on the system tray UI, Ollama tool calling, SQLite conversation history, desktop tools, and local English push-to-talk speech recognition.
 
 ## Requirements
 - Fedora KDE (Wayland or X11)
-- Python 3.10+
+- Python 3.13 (use the project's existing Python 3.13 virtual environment)
 - Ollama installed and running
 - A pulled Ollama model (default: `qwen2.5:3b`)
 - Microphone input for voice mode
@@ -17,7 +17,6 @@ cd nova
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
 ollama pull qwen2.5:3b
 ```
 
@@ -35,7 +34,7 @@ python main.py
 - Hold **Hold to talk**, say: `Open Konsole`, then release.
 - Hold **Hold to talk**, say: `Open YouTube`, then release.
 
-The first voice use downloads the `base.en` faster-whisper model. Speech recognition then runs locally. Set `NOVA_WHISPER_MODEL=small.en` to use a larger English model.
+The first voice use downloads the `base.en` faster-whisper model. Speech recognition then runs locally and Mia reuses the loaded model until exit. Set `NOVA_WHISPER_MODEL=small.en` before launch to use a larger English model. Recordings are limited to 90 seconds.
 
 ## Voice input
 - Window-level push-to-talk using the microphone button.
@@ -48,15 +47,20 @@ This version does not yet include a global KDE hotkey, wake-word detection, or s
 ## Safety
 - No arbitrary shell execution is exposed to the model.
 - Application launching is allowlisted.
-- Website opening accepts only HTTP(S) URLs.
+- Opening an application, changing volume, and opening a website require confirmation in Mia.
+- Website opening accepts HTTP(S) URLs; localhost, `.local` domains, private IP literals, and URLs with embedded credentials are rejected.
 - Volume is range-checked.
 - File deletion, package installation, sudo, and arbitrary command execution are intentionally not implemented.
 
+## Conversation history
+- Conversation text is stored locally in `data/nova.db`.
+- Mia keeps at most the latest 500 turns and includes up to 12 recent turns in a request to the local Ollama service.
+- Use **Clear saved history…** in the chat window to delete stored turns; Mia asks for confirmation and clears the visible chat too.
+
 ## Roadmap
-1. Window-level push-to-talk + faster-whisper (current).
+1. v0.3 reliability and safety: bounded voice capture, reusable transcription model, tool validation and approvals, and bounded/clearable history (current).
 2. Global KDE shortcut using a Wayland-compatible desktop integration.
-3. Wake word: openWakeWord, with a clear microphone-active indicator.
-4. Speech output: Piper, interruptible playback.
-5. KDE integration: D-Bus/KWin capabilities where available, with Wayland-aware fallbacks.
-6. Permission UI and confirmation workflow for consequential actions.
-7. Better memory: user-approved persistent preferences and task context.
+3. Wake word with a clear microphone-active indicator.
+4. Speech output with interruptible playback.
+5. KDE integration through D-Bus/KWin capabilities where available, with Wayland-aware fallbacks.
+6. User-approved persistent preferences and task context.

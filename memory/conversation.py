@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from config import DB_PATH
+from config import DB_PATH, MAX_HISTORY_TURNS
 
 
 class ConversationMemory:
@@ -12,6 +12,10 @@ class ConversationMemory:
     def add_turn(self, user_text, assistant_text):
         with sqlite3.connect(DB_PATH) as db:
             db.execute("INSERT INTO turns (user_text, assistant_text) VALUES (?, ?)", (user_text, assistant_text))
+            db.execute(
+                "DELETE FROM turns WHERE id NOT IN (SELECT id FROM turns ORDER BY id DESC LIMIT ?)",
+                (MAX_HISTORY_TURNS,),
+            )
 
     def recent_messages(self, limit=12):
         with sqlite3.connect(DB_PATH) as db:
@@ -23,3 +27,7 @@ class ConversationMemory:
                 {"role": "assistant", "content": assistant_text},
             ])
         return messages
+
+    def clear(self):
+        with sqlite3.connect(DB_PATH) as db:
+            db.execute("DELETE FROM turns")

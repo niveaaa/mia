@@ -1,7 +1,9 @@
 import json
 import requests
 from config import OLLAMA_URL, MODEL, MAX_TOOL_ROUNDS
-from core.tool_registry import TOOLS, TOOL_SCHEMAS
+from core.tool_registry import (
+    CONFIRMATION_REQUIRED, TOOLS, TOOL_SCHEMAS, validate_tool_arguments,
+)
 from memory.conversation import ConversationMemory
 
 SYSTEM_PROMPT = """You are Mia, a helpful local Linux desktop assistant running on Fedora KDE.
@@ -16,19 +18,28 @@ class Agent:
     def __init__(self):
         self.memory = ConversationMemory()
 
-    def ask(self, user_text: str) -> str:
+    def ask(self, user_text: str, confirm_tool=None) -> str:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
         messages.extend(self.memory.recent_messages())
         messages.append({"role": "user", "content": user_text})
 
         for _ in range(MAX_TOOL_ROUNDS):
-            response = requests.post(
-                f"{OLLAMA_URL}/api/chat",
-                json={"model": MODEL, "messages": messages, "tools": TOOL_SCHEMAS, "stream": False},
-                timeout=120,
-            )
-            response.raise_for_status()
-            message = response.json()["message"]
+            try:
+                response = requests.post(
+                    f"{OLLAMA_URL}/api/chat",
+                    json={"model": MODEL, "messages": messages, "tools": TOOL_SCHEMAS, "stream": False},
+                    timeout=120,
+                )
+                response.raise_for_status()
+                message = response.json()["message"]
+                if not isinstance(message, dict):
+                    raise ValueError("Ollama returned an invalid message.")
+            except requests.Timeout as exc:
+                raise RuntimeError("Ollama took too long to respond. Try again.") from exc
+            except requests.ConnectionError as exc:
+                raise RuntimeError("Couldn't connect to Ollama. Check that the local service is running.") from exc
+            except (requests.RequestException, ValueError, KeyError) as exc:
+                raise RuntimeError(f"Ollama returned an unusable response: {exc}") from exc
             messages.append(message)
 
             calls = message.get("tool_calls", [])
@@ -41,16 +52,22 @@ class Agent:
                 fn = call.get("function", {})
                 name = fn.get("name")
                 args = fn.get("arguments", {})
-                if isinstance(args, str):
-                    args = json.loads(args)
-                tool = TOOLS.get(name)
-                if not tool:
-                    result = {"ok": False, "error": "Tool is not registered."}
-                else:
-                    try:
-                        result = tool(**args)
-                    except Exception as exc:
-                        result = {"ok": False, "error": str(exc)}
+                try:
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                    args = validate_tool_arguments(name, args)
+                    if name in CONFIRMATION_REQUIRED:
+                        approved = confirm_tool(name, args) if confirm_tool else False
+                        if not approved:
+                            result = {"ok": False, "error": "The user declined or did not confirm this action."}
+                        else:
+                            result = TOOLS[name](**args)
+                    else:
+                        result = TOOLS[name](**args)
+                except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                    result = {"ok": False, "error": str(exc)}
+                except Exception as exc:
+                    result = {"ok": False, "error": f"Tool failed: {exc}"}
                 messages.append({
                     "role": "tool",
                     "tool_name": name or "unknown",

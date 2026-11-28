@@ -1,14 +1,18 @@
-from PySide6.QtCore import QObject, QThread, Signal
+import threading
+
+from PySide6.QtCore import QObject, QThread, Signal, Qt
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
-    QPushButton, QLabel,
+    QPushButton, QLabel, QMessageBox,
 )
 from core.agent import Agent
-from voice.speech_to_text import PushToTalkWorker
+from voice.speech_to_text import PushToTalkWorker, SpeechToTextService
 
 
 class AgentWorker(QObject):
     finished = Signal(str)
+    confirmation_requested = Signal(str, object, object)
 
     def __init__(self, agent, prompt):
         super().__init__()
@@ -17,9 +21,16 @@ class AgentWorker(QObject):
 
     def run(self):
         try:
-            self.finished.emit(self.agent.ask(self.prompt))
+            self.finished.emit(self.agent.ask(self.prompt, self.confirm_tool))
         except Exception as exc:
-            self.finished.emit(f"I couldn't reach the local AI service: {exc}")
+            self.finished.emit(f"I couldn't complete that request: {exc}")
+
+    def confirm_tool(self, name, args):
+        pending = {"event": threading.Event(), "approved": False}
+        self.confirmation_requested.emit(name, args, pending)
+        if not pending["event"].wait(300):
+            return False
+        return pending["approved"]
 
 
 class NovaWindow(QWidget):
@@ -28,6 +39,7 @@ class NovaWindow(QWidget):
         self.setWindowTitle("Mia Assistant")
         self.resize(580, 680)
         self.agent = Agent()
+        self.voice_service = SpeechToTextService()
         self.thread = None
         self.voice_thread = None
         self.voice_worker = None
@@ -57,6 +69,10 @@ class NovaWindow(QWidget):
         row.addWidget(self.send_button)
         layout.addLayout(row)
 
+        self.clear_history_button = QPushButton("Clear saved history…")
+        self.clear_history_button.clicked.connect(self.clear_history)
+        layout.addWidget(self.clear_history_button)
+
         voice_row = QHBoxLayout()
         self.voice_button = QPushButton("🎙  Hold to talk")
         self.voice_button.setToolTip("Press and hold while speaking, then release to transcribe.")
@@ -74,25 +90,28 @@ class NovaWindow(QWidget):
         if not prompt or self.thread is not None:
             return
         self.input.clear()
-        self.chat.append(f"You: {prompt}")
+        self.append_chat(f"You: {prompt}\n")
         self.status.setText("Thinking…")
         self.send_button.setEnabled(False)
         self.input.setEnabled(False)
+        self.clear_history_button.setEnabled(False)
 
         self.thread = QThread()
         self.worker = AgentWorker(self.agent, prompt)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.on_reply)
+        self.worker.confirmation_requested.connect(self.confirm_tool)
         self.worker.finished.connect(self.thread.quit)
         self.thread.finished.connect(self.cleanup_thread)
         self.thread.start()
 
     def on_reply(self, reply):
-        self.chat.append(f"Mia: {reply}\n")
+        self.append_chat(f"Mia: {reply}\n")
         self.status.setText("Ready")
         self.send_button.setEnabled(True)
         self.input.setEnabled(True)
+        self.clear_history_button.setEnabled(True)
         self.input.setFocus()
 
     def cleanup_thread(self):
@@ -107,7 +126,7 @@ class NovaWindow(QWidget):
         self.status.setText("Starting microphone and loading speech model…")
 
         self.voice_thread = QThread()
-        self.voice_worker = PushToTalkWorker()
+        self.voice_worker = PushToTalkWorker(self.voice_service)
         self.voice_worker.moveToThread(self.voice_thread)
         self.voice_thread.started.connect(self.voice_worker.run)
         self.voice_worker.status.connect(self.status.setText)
@@ -124,14 +143,54 @@ class NovaWindow(QWidget):
             self.voice_button.setEnabled(False)
 
     def on_voice_transcript(self, text):
-        self.chat.append(f"You (voice): {text}")
+        self.append_chat(f"You (voice): {text}\n")
         self.input.setText(text)
         self.status.setText("Voice recognised · sending to Mia…")
         self.send()
 
     def on_voice_error(self, message):
         self.status.setText("Voice input needs attention")
-        self.chat.append(f"Mia (voice): {message}\n")
+        self.append_chat(f"Mia (voice): {message}\n")
+
+    def append_chat(self, text):
+        cursor = self.chat.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.chat.setTextCursor(cursor)
+        self.chat.insertPlainText(text)
+        self.chat.ensureCursorVisible()
+
+    def confirm_tool(self, name, args, pending):
+        descriptions = {
+            "open_application": f"Launch {args['application']}?",
+            "set_volume": f"Set system volume to {args['percent']}%?",
+            "open_website": f"Open this URL in your browser?\n\n{args['url']}",
+        }
+        try:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Mia needs your approval")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText(descriptions.get(name, "Allow this action?"))
+            dialog.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+            pending["approved"] = dialog.exec() == QMessageBox.StandardButton.Yes
+        finally:
+            pending["event"].set()
+
+    def clear_history(self):
+        choice = QMessageBox.question(
+            self,
+            "Clear saved conversation history?",
+            "This permanently deletes Mia's saved conversation history from this device.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice == QMessageBox.StandardButton.Yes:
+            self.agent.memory.clear()
+            self.chat.clear()
+            self.append_chat("Mia: Saved conversation history cleared.\n")
+            self.status.setText("History cleared")
 
     def cleanup_voice_thread(self):
         if self.voice_thread is not None:
