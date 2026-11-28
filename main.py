@@ -1,16 +1,16 @@
 import sys
-from PySide6.QtWidgets import QApplication
-from interface.tray import NovaTray
+import argparse
+
+from interface.terminal import TerminalApp
 
 
 def main():
-    app = QApplication(sys.argv)
-    app.setApplicationName("Mia")
-    app.setQuitOnLastWindowClosed(False)
-    tray = NovaTray()
-    tray.show_window()
-    sys.exit(app.exec())
+    parser = argparse.ArgumentParser(description="MIA natural-language terminal assistant")
+    parser.add_argument("--prompt", help="Run one prompt and exit")
+    options = parser.parse_args()
+    terminal = TerminalApp()
+    return terminal.run_once(options.prompt) if options.prompt else terminal.run()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

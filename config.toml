@@ -1,0 +1,17 @@
+[llm]
+provider = "ollama"
+ollama_url = "http://localhost:11434"
+ollama_model = "qwen3.5:4b"
+gemini_model = "gemini-3.8-flash"
+openai_model = "gpt-6.2-sol"
+include_history_for_cloud = false
+
+[agent]
+max_tool_rounds = 6
+max_history_turns = 500
+history_context_turns = 6
+
+[security]
+allowed_filesystem_roots = ["~/Documents", "~/Documents/Projects", "~/Downloads", "~/Desktop", "~/Projects"]
+max_file_bytes = 1048576
+max_copy_bytes = 1073741824

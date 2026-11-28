@@ -16,6 +16,24 @@ def get_system_stats():
     }
 
 
+def list_processes(limit: int = 10):
+    """Return top processes by resident memory, tolerating short-lived processes."""
+    processes = []
+    for process in psutil.process_iter(["pid", "name", "memory_info"]):
+        try:
+            info = process.info
+            memory_info = info.get("memory_info")
+            processes.append({
+                "pid": info.get("pid"),
+                "name": info.get("name") or "unknown",
+                "memory_rss_mb": round(memory_info.rss / (1024 ** 2), 1) if memory_info else 0,
+            })
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    processes.sort(key=lambda item: item["memory_rss_mb"], reverse=True)
+    return {"ok": True, "processes": processes[:limit]}
+
+
 def set_volume(percent: int):
     if type(percent) is not int or not 0 <= percent <= 100:
         return {"ok": False, "error": "Volume must be an integer from 0 to 100."}
