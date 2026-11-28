@@ -7,6 +7,7 @@ A local-first Python desktop agent prototype. Current milestone: v0.3 reliabilit
 - Python 3.13 (use the project's existing Python 3.13 virtual environment)
 - Ollama installed and running
 - A pulled Ollama model (default: `qwen3.5:4b`)
+- Optional Gemini API key if you choose Gemini in the model provider menu
 - Microphone input for voice mode
 - An internet connection the first time you enable hands-free listening (to download the Hey Jarvis model)
 
@@ -20,6 +21,16 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ollama pull qwen3.5:4b
 ```
+
+## Model provider
+
+Choose **Qwen · local Ollama** or **Gemini · Google API** from the provider menu in Mia. The choice is saved for the next launch. Qwen remains the default and uses `NOVA_MODEL` (default `qwen3.5:4b`). Gemini uses `GEMINI_MODEL` (default `gemini-3.8-flash`) and requires a key in the `GEMINI_API_KEY` environment variable. You can put the key in a root `.env` file, which is ignored by Git:
+
+```dotenv
+GEMINI_API_KEY=your_api_key_here
+```
+
+When Gemini is selected, your prompts and recent conversation context are sent to Google's Gemini API. Desktop tools still run locally and side-effecting tools still require confirmation.
 
 If Ollama is already running as a service, don't start a second `ollama serve` instance.
 

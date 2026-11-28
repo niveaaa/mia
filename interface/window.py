@@ -4,8 +4,10 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit,
-    QPushButton, QLabel, QMessageBox,
+    QPushButton, QLabel, QMessageBox, QComboBox,
 )
+from PySide6.QtCore import QSettings
+from config import LLM_PROVIDER
 from core.agent import Agent
 from voice.speech_to_text import PushToTalkWorker, SpeechToTextService
 from voice.wake_word import WakeWordWorker
@@ -28,14 +30,15 @@ class AgentWorker(QObject):
     finished = Signal(str)
     confirmation_requested = Signal(str, object, object)
 
-    def __init__(self, agent, prompt):
+    def __init__(self, agent, prompt, provider):
         super().__init__()
         self.agent = agent
         self.prompt = prompt
+        self.provider = provider
 
     def run(self):
         try:
-            self.finished.emit(self.agent.ask(self.prompt, self.confirm_tool))
+            self.finished.emit(self.agent.ask(self.prompt, self.confirm_tool, self.provider))
         except Exception as exc:
             self.finished.emit(f"I couldn't complete that request: {exc}")
 
@@ -55,6 +58,7 @@ class NovaWindow(QWidget):
         self.setWindowTitle("Mia Assistant")
         self.resize(580, 680)
         self.agent = Agent()
+        self.settings = QSettings("NOVA", "Mia")
         self.voice_service = SpeechToTextService()
         self.thread = None
         self.voice_thread = None
@@ -69,10 +73,22 @@ class NovaWindow(QWidget):
         heading.setStyleSheet("font-size: 18px; font-weight: 600; padding: 8px;")
         layout.addWidget(heading)
 
+        provider_row = QHBoxLayout()
+        provider_row.addWidget(QLabel("Model provider"))
+        self.provider_selector = QComboBox()
+        self.provider_selector.addItem("Qwen · local Ollama", "ollama")
+        self.provider_selector.addItem("Gemini · Google API", "gemini")
+        saved_provider = self.settings.value("llm_provider", LLM_PROVIDER, type=str)
+        provider_index = self.provider_selector.findData(saved_provider)
+        self.provider_selector.setCurrentIndex(provider_index if provider_index >= 0 else 0)
+        self.provider_selector.currentIndexChanged.connect(self.save_provider)
+        provider_row.addWidget(self.provider_selector)
+        layout.addLayout(provider_row)
+
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
         self.chat.append(
-            "Mia: Hey! I'm online when Ollama is running. Try ‘open Dolphin’ "
+            "Mia: Hey! Choose Qwen or Gemini above, then try ‘open Dolphin’ "
             "or ‘check my RAM usage’. You can also hold the voice button to speak.\n"
         )
         layout.addWidget(self.chat)
@@ -122,9 +138,10 @@ class NovaWindow(QWidget):
         self.send_button.setEnabled(False)
         self.input.setEnabled(False)
         self.clear_history_button.setEnabled(False)
+        self.provider_selector.setEnabled(False)
 
         self.thread = QThread()
-        self.worker = AgentWorker(self.agent, prompt)
+        self.worker = AgentWorker(self.agent, prompt, self.provider_selector.currentData())
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.on_reply)
@@ -139,6 +156,7 @@ class NovaWindow(QWidget):
         self.send_button.setEnabled(True)
         self.input.setEnabled(True)
         self.clear_history_button.setEnabled(True)
+        self.provider_selector.setEnabled(True)
         if self.wake_worker is not None:
             self.wake_worker.resume_listening()
             self.status.setText("Wake-word listening active · microphone on · say ‘Hey Jarvis’.")
@@ -152,6 +170,9 @@ class NovaWindow(QWidget):
         if self.wake_worker is not None:
             self.wake_worker.resume_listening()
             self.status.setText("Wake-word listening active · microphone on · say ‘Hey Jarvis’.")
+
+    def save_provider(self, index):
+        self.settings.setValue("llm_provider", self.provider_selector.itemData(index))
 
     def start_voice(self):
         if self.voice_thread is not None or self.thread is not None or self.wake_thread is not None:
