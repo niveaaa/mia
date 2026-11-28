@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets
+.env
+
+# Database
+data/*.db
+data/*.sqlite3
+
+# Model files
+*.bin
+*.gguf
+*.pt
+*.onnx
+
+# IDE
+.idea/
+.vscode/
